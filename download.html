@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Attendance Roulette</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+  body {
+    background-color: #000000;
+    color: #ffffff;
+    font-family: monospace, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 16px 12px 32px;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  /* 上部：円盤ルーレット */
+  #roulette-section {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    margin-bottom: 18px;
+  }
+  #pointer {
+    width: 0;
+    height: 0;
+    border-left: 14px solid transparent;
+    border-right: 14px solid transparent;
+    border-top: 24px solid #00FF00;
+    margin-bottom: -8px;
+    z-index: 10;
+  }
+  #wheel-wrap {
+    position: relative;
+    width: min(300px, 78vw);
+    height: min(300px, 78vw);
+  }
+  canvas {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+  #spinBtn {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    width: 64px;
+    height: 64px;
+    border-radius: 50%;
+    background-color: #000000;
+    color: #ffffff;
+    border: 3px solid #FE027F;
+    font-size: 16px;
+    font-weight: bold;
+    cursor: pointer;
+    z-index: 5;
+  }
+  #spinBtn:active:not(:disabled) {
+    transform: translate(-50%, -50%) scale(0.94);
+  }
+  #spinBtn:disabled {
+    border-color: #444444;
+    color: #666666;
+    cursor: not-allowed;
+  }
+
+  /* 下部：画像通りの4x4グリッド */
+  #roster-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    width: 100%;
+    max-width: 440px;
+    background-color: #000000;
+    border-top: 1px solid #333333;
+    border-left: 1px solid #333333;
+  }
+  .cell {
+    position: relative;
+    aspect-ratio: 1 / 1;
+    border-right: 1px solid #333333;
+    border-bottom: 1px solid #333333;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    background-color: #000000;
+  }
+  .num-btn {
+    width: 100%;
+    height: 100%;
+    background-color: #000000;
+    color: #ffffff;
+    border: none;
+    font-size: clamp(22px, 6vw, 34px);
+    font-family: monospace, sans-serif;
+    cursor: pointer;
+    display: flex;
+    justify-content: center;
+    align-items: center;
+  }
+  .num-btn.off {
+    color: #3a3a3a;
+    background-color: #080808;
+  }
+  .rem-badge {
+    position: absolute;
+    top: 4px;
+    right: 6px;
+    font-size: 12px;
+    color: #00FF00;
+    pointer-events: none;
+  }
+  .num-btn.off + .rem-badge {
+    color: #444444;
+  }
+  .mult-box {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 4px;
+    font-size: clamp(18px, 5vw, 26px);
+    color: #ffffff;
+  }
+  #multInput {
+    width: 46px;
+    padding: 4px 2px;
+    font-size: clamp(16px, 4.5vw, 22px);
+    font-family: monospace, sans-serif;
+    text-align: center;
+    background-color: #000000;
+    color: #ffffff;
+    border: 1px solid #ffffff;
+    outline: none;
+  }
+  #multInput:focus {
+    border-color: #00FF00;
+  }
+
+  /* 抽選後：消す／残すモーダル */
+  #modal-overlay {
+    position: fixed;
+    inset: 0;
+    background-color: rgba(0, 0, 0, 0.85);
+    display: none;
+    justify-content: center;
+    align-items: center;
+    z-index: 100;
+    padding: 16px;
+  }
+  #modal-overlay.show {
+    display: flex;
+  }
+  #modal-box {
+    background-color: #111111;
+    border: 2px solid #FE027F;
+    border-radius: 12px;
+    padding: 24px 20px;
+    width: 100%;
+    max-width: 320px;
+    text-align: center;
+  }
+  #result-number {
+    font-size: 56px;
+    font-weight: bold;
+    color: #00FF00;
+    margin: 6px 0 6px;
+  }
+  #result-rem {
+    font-size: 14px;
+    color: #bbbbbb;
+    margin-bottom: 18px;
+  }
+  #modal-actions {
+    display: flex;
+    gap: 12px;
+    justify-content: center;
+  }
+  .modal-btn {
+    flex: 1;
+    padding: 12px 0;
+    font-size: 16px;
+    font-weight: bold;
+    border-radius: 6px;
+    cursor: pointer;
+    background-color: #000000;
+  }
+  #removeBtn {
+    border: 2px solid #FE027F;
+    color: #FE027F;
+  }
+  #keepBtn {
+    border: 2px solid #00FF00;
+    color: #00FF00;
+  }
+</style>
+</head>
+<body>
+
+  <div id="roulette-section">
+    <div id="pointer"></div>
+    <div id="wheel-wrap">
+      <canvas id="wheelCanvas"></canvas>
+      <button id="spinBtn">回す</button>
+    </div>
+  </div>
+
+  <!-- 画像と同じ 4行×4列 の配置 -->
+  <div id="roster-grid">
+    <!-- 1行目: 43, 41, 21, 11 -->
+    <div class="cell"><button class="num-btn" data-num="43">43</button><span class="rem-badge" data-badge="43">1</span></div>
+    <div class="cell"><button class="num-btn" data-num="41">41</button><span class="rem-badge" data-badge="41">1</span></div>
+    <div class="cell"><button class="num-btn" data-num="21">21</button><span class="rem-badge" data-badge="21">1</span></div>
+    <div class="cell"><button class="num-btn" data-num="11">11</button><span class="rem-badge" data-badge="11">1</span></div>
+
+    <!-- 2行目: 44, 42, 22, 12 -->
+    <div class="cell"><button class="num-btn" data-num="44">44</button><span class="rem-badge" data-badge="44">1</span></div>
+    <div class="cell"><button class="num-btn" data-num="42">42</button><span class="rem-badge" data-badge="42">1</span></div>
+    <div class="cell"><button class="num-btn" data-num="22">22</button><span class="rem-badge" data-badge="22">1</span></div>
+    <div class="cell"><button class="num-btn" data-num="12">12</button><span class="rem-badge" data-badge="12">1</span></div>
+
+    <!-- 3行目: 空, 空, 23, 13 -->
+    <div class="cell"></div>
+    <div class="cell"></div>
+    <div class="cell"><button class="num-btn" data-num="23">23</button><span class="rem-badge" data-badge="23">1</span></div>
+    <div class="cell"><button class="num-btn" data-num="13">13</button><span class="rem-badge" data-badge="13">1</span></div>
+
+    <!-- 4行目: ×□, 空, 空, 14 -->
+    <div class="cell">
+      <div class="mult-box">
+        <span>×</span>
+        <input type="number" id="multInput" value="1" min="1" max="50">
+      </div>
+    </div>
+    <div class="cell"></div>
+    <div class="cell"></div>
+    <div class="cell"><button class="num-btn" data-num="14">14</button><span class="rem-badge" data-badge="14">1</span></div>
+  </div>
+
+  <div id="modal-overlay">
+    <div id="modal-box">
+      <div style="font-size: 14px; color: #aaaaaa;">当選番号</div>
+      <div id="result-number">11</div>
+      <div id="result-rem">残り 1 個</div>
+      <div id="modal-actions">
+        <button id="removeBtn" class="modal-btn">消す</button>
+        <button id="keepBtn" class="modal-btn">残す</button>
+      </div>
+    </div>
+  </div>
+
+<script>
+  const ALL_NUMS = [43, 41, 21, 11, 44, 42, 22, 12, 23, 13, 14];
+  // 各番号の残り個数（0ならオフ扱い）
+  const remCountMap = new Map();
+  ALL_NUMS.forEach(n => remCountMap.set(n, 1));
+
+  const canvas = document.getElementById('wheelCanvas');
+  const ctx = canvas.getContext('2d');
+  const spinBtn = document.getElementById('spinBtn');
+  const multInput = document.getElementById('multInput');
+  const modalOverlay = document.getElementById('modal-overlay');
+  const resultNumberEl = document.getElementById('result-number');
+  const resultRemEl = document.getElementById('result-rem');
+  const removeBtn = document.getElementById('removeBtn');
+  const keepBtn = document.getElementById('keepBtn');
+
+  const COLORS = [
+    '#FE027F', '#00B8D4', '#FF9100', '#00C853',
+    '#AA00FF', '#FFD600', '#2979FF', '#FF1744',
+    '#00E5FF', '#76FF03', '#F50057'
+  ];
+
+  let currentRotation = 0;
+  let isSpinning = false;
+  let lastSelectedNum = null;
+
+  function getMultiplier() {
+    return Math.max(1, Math.min(50, parseInt(multInput.value, 10) || 1));
+  }
+
+  function getSlices() {
+    const slices = [];
+    ALL_NUMS.forEach((num, idx) => {
+      const cnt = remCountMap.get(num) || 0;
+      for (let i = 0; i < cnt; i++) {
+        slices.push({
+          num,
+          color: COLORS[idx % COLORS.length]
+        });
+      }
+    });
+    return slices;
+  }
+
+  function syncUI() {
+    document.querySelectorAll('.num-btn').forEach(btn => {
+      const num = Number(btn.dataset.num);
+      const cnt = remCountMap.get(num) || 0;
+      btn.classList.toggle('off', cnt <= 0);
+    });
+    document.querySelectorAll('.rem-badge').forEach(badge => {
+      const num = Number(badge.dataset.badge);
+      badge.textContent = remCountMap.get(num) || 0;
+    });
+    drawWheel();
+  }
+
+  // 番号ボタンタップ：オンなら0個（オフ）に、オフなら現在の×□個数でオンに戻す
+  document.querySelectorAll('.num-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      if (isSpinning) return;
+      const num = Number(btn.dataset.num);
+      const cnt = remCountMap.get(num) || 0;
+      if (cnt > 0) {
+        remCountMap.set(num, 0);
+      } else {
+        remCountMap.set(num, getMultiplier());
+      }
+      syncUI();
+    });
+  });
+
+  // ×□ 変更時：0以外の番号の残り個数を一括で×□に合わせる
+  multInput.addEventListener('input', () => {
+    if (isSpinning) return;
+    const mult = getMultiplier();
+    ALL_NUMS.forEach(num => {
+      if ((remCountMap.get(num) || 0) > 0) {
+        remCountMap.set(num, mult);
+      }
+    });
+    syncUI();
+  });
+
+  function resizeCanvas() {
+    const rect = canvas.parentElement.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(rect.width * dpr);
+    canvas.height = Math.round(rect.height * dpr);
+    drawWheel();
+  }
+
+  function drawWheel() {
+    const w = canvas.width;
+    const h = canvas.height;
+    const cx = w / 2;
+    const cy = h / 2;
+    const radius = Math.min(cx, cy) - 4;
+
+    ctx.clearRect(0, 0, w, h);
+
+    const slices = getSlices();
+    spinBtn.disabled = slices.length === 0 || isSpinning;
+
+    if (slices.length === 0) {
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+      ctx.fillStyle = '#111111';
+      ctx.fill();
+      ctx.lineWidth = 3;
+      ctx.strokeStyle = '#333333';
+      ctx.stroke();
+      return;
+    }
+
+    const arc = (Math.PI * 2) / slices.length;
+
+    slices.forEach((slice, i) => {
+      const startAngle = currentRotation + i * arc;
+      const endAngle = startAngle + arc;
+
+      ctx.beginPath();
+      ctx.moveTo(cx, cy);
+      ctx.arc(cx, cy, radius, startAngle, endAngle);
+      ctx.closePath();
+      ctx.fillStyle = slice.color;
+      ctx.fill();
+
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = '#000000';
+      ctx.stroke();
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(startAngle + arc / 2);
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = '#000000';
+      const fontSize = Math.max(12, Math.min(26, Math.floor(radius * 0.16)));
+      ctx.font = `bold ${fontSize}px monospace`;
+      ctx.fillText(String(slice.num), radius * 0.84, 0);
+      ctx.restore();
+    });
+  }
+
+  function getWinnerSlice(slices) {
+    const arc = (Math.PI * 2) / slices.length;
+    const pointerAngle = -Math.PI / 2;
+    let rel = (pointerAngle - currentRotation) % (Math.PI * 2);
+    if (rel < 0) rel += Math.PI * 2;
+    const index = Math.floor(rel / arc) % slices.length;
+    return slices[index];
+  }
+
+  spinBtn.addEventListener('click', () => {
+    const slices = getSlices();
+    if (isSpinning || slices.length === 0) return;
+
+    isSpinning = true;
+    spinBtn.disabled = true;
+
+    const startRot = currentRotation;
+    const extraSpins = (5 + Math.random() * 3) * Math.PI * 2;
+    const randomOffset = Math.random() * Math.PI * 2;
+    const targetRot = startRot + extraSpins + randomOffset;
+    const duration = 3200;
+    const startTime = performance.now();
+
+    function animate(now) {
+      const elapsed = now - startTime;
+      const t = Math.min(1, elapsed / duration);
+      const ease = 1 - Math.pow(1 - t, 4);
+      currentRotation = startRot + (targetRot - startRot) * ease;
+      drawWheel();
+
+      if (t < 1) {
+        requestAnimationFrame(animate);
+      } else {
+        currentRotation = targetRot % (Math.PI * 2);
+        isSpinning = false;
+        drawWheel();
+
+        const winner = getWinnerSlice(slices);
+        lastSelectedNum = winner.num;
+        const curRem = remCountMap.get(winner.num) || 0;
+        resultNumberEl.textContent = winner.num;
+        resultRemEl.textContent = `円盤内に残り ${curRem} 個`;
+        modalOverlay.classList.add('show');
+      }
+    }
+
+    requestAnimationFrame(animate);
+  });
+
+  // 「消す」ボタン：その番号の残り個数を1つだけ減らす
+  removeBtn.addEventListener('click', () => {
+    if (lastSelectedNum !== null) {
+      const curRem = remCountMap.get(lastSelectedNum) || 0;
+      remCountMap.set(lastSelectedNum, Math.max(0, curRem - 1));
+      syncUI();
+    }
+    modalOverlay.classList.remove('show');
+  });
+
+  // 「残す」ボタン：個数を減らさずそのまま維持
+  keepBtn.addEventListener('click', () => {
+    modalOverlay.classList.remove('show');
+  });
+
+  window.addEventListener('resize', resizeCanvas);
+  syncUI();
+  resizeCanvas();
+</script>
+
+</body>
+</html>
